@@ -14,7 +14,7 @@ def parse_args() -> argparse.Namespace:
 def setup_logging(log_file: str) -> None:
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s [%(levename)s] %(message)s",
+        format="%(asctime)s [%(levelname)s] %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
         handlers=[
             logging.FileHandler(log_file, mode="a", encoding="utf-8"),

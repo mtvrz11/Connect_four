@@ -10,7 +10,7 @@ from protocol import DELIMITER, MAX_NICK_LEN, Opcode
 from views import GameView, LoginView, LobbyView, PLAYER1_DISC, PLAYER2_DISC
 
 AUTO_RECONNECT_INTERVAL_MS: int = 2000
-AUTO_RECONNECT_MAX_SECONDS: float = 10
+AUTO_RECONNECT_MAX_SECONDS: float = 30
 
 class ConnectFourGUI:
     root: tk.Tk
@@ -34,6 +34,8 @@ class ConnectFourGUI:
     _reconnecting: bool
     _was_in_game: bool
     _reconnect_started: float
+    _waiting_for_gupd: bool
+    _pending_move_col: int | None
     
     _handlers: dict[str, Callable[[str], None]]
     
@@ -57,6 +59,8 @@ class ConnectFourGUI:
         self._reconnecting = False
         self._was_in_game = False
         self._reconnect_started = 0.0
+        self._waiting_for_gupd = False;
+        self_pending_move_col = None
         
         self.status_var = tk.StringVar(value="Odpojeno od serveru")
         tk.Label(self.root, textvariable=self.status_var, bd=1, relief=tk.SUNKEN, anchor=tk.W, padx=8, pady=4).pack(
@@ -157,6 +161,8 @@ class ConnectFourGUI:
         self.net.disconnect()
         self.in_waiting_room = False
         self.game_paused = False
+        self._waiting_for_gupd = False
+        self._pending_move_col = None
         self.status_var.set("Odpojeno od serveru.")
         self._show_view(self.login_view)
     
@@ -167,11 +173,13 @@ class ConnectFourGUI:
         self._was_in_game = bool(self.my_disc)
         self._reconnect_started = time.monotonic()
         self.game_paused = True
+        self._waiting_for_gupd = False
         
         logging.info(f"Zahajuji automaticke znovupripojeni (ve hre = {self._was_in_game}): {reason}")
         self.status_var.set(f"{reason} Automaticke znovupripojeni...")
         if self._was_in_game:
-            self.game_view.info_var.set("Spojeni se serverem ztraceno! Obnovuji pripojeni...")
+            self.game_view.set_reconnecting_mode()
+        self.root.update_idletasks()
             
         self.root.after(AUTO_RECONNECT_INTERVAL_MS, self._attemp_reconnect)
     
@@ -186,6 +194,7 @@ class ConnectFourGUI:
             self._is_authenticated = False
             self.in_waiting_room = False
             self.game_paused = False
+            self._pending_move_col = None
             self.my_disc = ""
             self.status_var.set("Obnova spojeni selhala (vyprsel limit)")
             self._show_view(self.login_view)
@@ -194,6 +203,7 @@ class ConnectFourGUI:
         
         logging.info("Pokus o automaticke znovupripojeni (%.2f/%.0f s)", elapsed, AUTO_RECONNECT_MAX_SECONDS)
         self.status_var.set(f"Obnovuji spojeni se serverem")
+        self.root.update_idletasks()
         try:
             self.net.connect(self._last_host, self._last_port, timeout=2.0)
         except OSError:
@@ -208,6 +218,9 @@ class ConnectFourGUI:
         if room_id is None:
             messagebox.showinfo("Vyber mistnosti", "Nejprve vyberte mistnost ze seznamu.")
             return
+        if self.lobby_view.is_selected_room_full():
+            messagebox.showwarning("Obsazena mistnost", "Tato mistnost je jiz plne obsazena. Vyberte jinou mistnost, ve ktere je jen 1 hrac.")
+            return
         self.net.send_message(Opcode.RJOI, room_id)
         
     def _leave_waiting_room(self) -> None:
@@ -215,7 +228,12 @@ class ConnectFourGUI:
             self.net.send_message(Opcode.RLEA)
         
     def _send_move(self, col: int) -> None:
-        if not self.in_waiting_room and not self.game_paused and self.my_turn:
+        if not self.in_waiting_room and not self.game_paused and self.my_turn and not self._waiting_for_gupd and not self._reconnecting:
+            self._pending_move_col = col
+            self._waiting_for_gupd = True
+            self.my_turn = False
+            self.status_var.set("Odesilam tah na server...")
+            self.game_view.set_submitting_move_mode()
             self.net.send_message(Opcode.GMOV, str(col))
         
     def _poll_network(self) -> None:
@@ -253,6 +271,8 @@ class ConnectFourGUI:
         self.root.after(50, self._poll_network)
     
     def _on_lres(self, body: str) -> None:
+        self._waiting_for_gupd = False
+        self._pending_move_col = None
         if body == "OK":
             was_reconnecting = self._reconnecting
             self._reconnecting = False
@@ -293,6 +313,7 @@ class ConnectFourGUI:
             self._show_view(self.lobby_view)
             self.net.send_message(Opcode.RLST)
             self.status_var.set("Opustili jste cekarnu.")
+            return
         if not body.isdigit():
             self._protocol_error(f"Neplatne ID mistnosti v RRES: {body}")
             return
@@ -312,6 +333,8 @@ class ConnectFourGUI:
         
         self.my_disc, self.opponent_nick, starts = parts
         self.in_waiting_room = False
+        self._waiting_for_gupd = False
+        self._pending_move_col = None
         self.game_paused = False
         self.my_turn = (starts == "1")
         self.game_view.reset_board()
@@ -330,13 +353,17 @@ class ConnectFourGUI:
         self.game_view.drop_disc(col)
         self.my_turn = (next_turn_disc == self.my_disc)
         self.game_view.set_playing_mode(self.my_disc, self.my_turn, self.opponent_nick)
-    
+        self._waiting_for_gupd = False
+        self._pending_move_col = None
+
     def _on_govr(self, body: str) -> None:
         if body not in ("WIN", "LOSE", "DRAW"):
             self._protocol_error(f"Neplatny format GOVR: {body}")
             return
         
         self.my_turn = False
+        self._waiting_for_gupd = False
+        self._pending_move_col = None
         self.my_disc = ""
         messages = {"WIN": "Vyhrali jste!", "LOSE": "Prohrali jste.", "DRAW": "Hra skoncila remizou."}
         text =  messages.get(body, "Konec hry.")
@@ -346,6 +373,8 @@ class ConnectFourGUI:
         self.status_var.set(f"Konec hry: {text}")
         
     def _on_osta(self, body: str) -> None:
+        self._waiting_for_gupd = False
+        self._pending_move_col = None
         if body == "DISC":
             self.game_paused = True
             self.game_view.set_paused_mode()
@@ -370,6 +399,8 @@ class ConnectFourGUI:
             self._is_authenticated = False
             self.my_disc = ""
             self.in_waiting_room = False
+            self._waiting_for_gupd = False
+            self._pending_move_col = None
             self.game_paused = False
             self.net.disconnect()
             self._show_view(self.login_view)
@@ -389,6 +420,9 @@ class ConnectFourGUI:
             return
         
         board_str, turn_disc, my_disc, opponent_nick = parts
+        pending_col = self._pending_move_col
+        self._pending_move_col = None
+        self._waiting_for_gupd = False
         self._reconnecting = False
         self._is_authenticated = True
         self.my_disc = my_disc
@@ -400,8 +434,17 @@ class ConnectFourGUI:
         self.game_view.set_playing_mode(self.my_disc, self.my_turn, self.opponent_nick)
         self._show_view(self.game_view)
         self.status_var.set("Hra uspesne obnovenapo vypadku!")
-            
+        
+        if pending_col is not None and self.my_turn and self.game_view._get_drop_row(pending_col) is not None:
+            logging.info(f"Odesilam predchozi tah {pending_col} po obnove spojeni.")
+            self._send_move(pending_col)
+    
     def _on_errr(self, body: str) -> None:
+        if self._waiting_for_gupd:
+            self._waiting_for_gupd = False
+            self._pending_move_col = None
+            self.my_turn = True
+            self.game_view.set_playing_mode(self.my_disc, self.my_turn, self.opponent_nick)
         self.status_var.set(f"Server odmitl pozadavek (chyba: {body})")
         messagebox.showwarning("Chyba protokolu", f"Server vratil chybu: {body}")
     

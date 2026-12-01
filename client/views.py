@@ -14,8 +14,6 @@ BOARD_BG_COLOR: str = "#7A7C7B"
 HOVER_BG_COLOR: str = "#565857"
 GRID_LINE_COLOR: str = "#333534"
 
-RECONNECT_TIMEOUT: int = 30
-
 class LoginView(tk.Frame):
     host_entry: tk.Entry
     port_entry: tk.Entry
@@ -57,6 +55,7 @@ class LoginView(tk.Frame):
 class LobbyView(tk.Frame):
     header_label: tk.Label
     rooms_listbox: tk.Listbox
+    _room_occupancy: dict[str, int]
     
     def __init__(
         self,
@@ -74,6 +73,8 @@ class LobbyView(tk.Frame):
         self.rooms_listbox = tk.Listbox(self, width=38, height=10, font=("Courier", 10))
         self.rooms_listbox.pack(pady=6)
         
+        self._room_occupancy = {}
+        
         btns = tk.Frame(self)
         btns.pack(pady=8)
         tk.Button(btns, text="Obnovit seznam", command=on_refresh).pack(side=tk.LEFT, padx=4)
@@ -87,15 +88,23 @@ class LobbyView(tk.Frame):
         
     def update_rooms(self, rooms: list[tuple[str, str]]) -> None:
         self.rooms_listbox.delete(0, tk.END)
+        self._room_occupancy.clear()
         for room_id, occupancy in rooms:
+            self._room_occupancy[room_id] = int(occupancy if occupancy.isdigit() else 0)
             self.rooms_listbox.insert(tk.END, f"Mistnost #{room_id} ({occupancy}/2 hracu)")
-        
+            
     def get_selected_room_id(self) -> str | None:
         selection = self.rooms_listbox.curselection()
         if not selection:
             return None
         line: str = self.rooms_listbox.get(selection[0])
         return line.split("#")[1].split(" ")[0] # ziskani ID z popisu
+    
+    def is_selected_room_full(self) -> bool:
+        room_id = self.get_selected_room_id()
+        if room_id is None:
+            return False
+        return self._room_occupancy.get(room_id, 0) >= 2
 
 class GameView(tk.Frame):
     ROWS: int = 6
@@ -187,7 +196,17 @@ class GameView(tk.Frame):
                 
     def set_paused_mode(self) -> None:
         self._can_play = False
-        self.info_var.set(f"Souper ma vypadek spojeni! Cekame {RECONNECT_TIMEOUT} s na jeho navrat...")
+        self.info_var.set(f"Souper ma vypadek spojeni! Cekame na jeho navrat...")
+        self._redraw()
+        
+    def set_submitting_move_mode(self) -> None:
+        self._can_play = False
+        self.info_var.set("Odesilani tahu na server...")
+        self._redraw()
+        
+    def set_reconnecting_mode(self) -> None:
+        self._can_play = False
+        self.info_var.set("Obnovovani spojeni se serverem...")
         self._redraw()
         
     def _get_drop_row(self, col: int) -> int | None:
@@ -199,6 +218,8 @@ class GameView(tk.Frame):
         return None
     
     def _handle_click(self, event: tk.Event) -> None:
+        if not self._can_play:
+            return
         col = event.x // self.CELL_SIZE # celociselne deleni
         if 0 <= col < self.COLS and self._get_drop_row(col) is not None:
             self._on_column_click(col)

@@ -9,6 +9,7 @@ from protocol import ExtractStatus, ParsedMessage, build_message, extract_messag
 
 PING_INTERVAL: float = 10.0
 PONG_TIMEOUT:float = 5.0
+REQUEST_TIMEOUT: float = 1.5
 
 @dataclass
 class NetworkEvent:
@@ -25,13 +26,14 @@ class NetworkClient:
         self._last_rx_time: float = 0.0
         self._waiting_for_pong: bool = False
         self._ping_sent_time: float = 0.0
+        self._awaiting_response_since: float | None = None
         self.incoming_queue: queue.Queue[NetworkEvent] = queue.Queue()
         
     @property
     def is_connected(self) -> bool:
         return self._running and self._sock is not None
     
-    def connect(self, host:str, port: int, timeout: float = 10.0) -> None:
+    def connect(self, host:str, port: int, timeout: float = 0.5) -> None:
         self.disconnect()
         
         logging.info(f"Pripojovani k serveru {host}:{port}")
@@ -45,15 +47,17 @@ class NetworkClient:
         self._last_rx_time = time.monotonic()
         self._waiting_for_pong = False
         self._ping_sent_time = 0.0
+        self._awaiting_response_since = None
         self._running = True
-        self._recv_thread = threading.Thread(target=self._recieve_loop, daemon=True)
+        self._recv_thread = threading.Thread(target=self._recieve_loop, args=(sock,), daemon=True)
         self._recv_thread.start()
-        logging.info("Spojeni navazano ({host}:{port})")
+        logging.info(f"Spojeni navazano ({host}:{port})")
         
     def disconnect(self):
         was_running = self._running
         self._running = False
         self._waiting_for_pong = False
+        self._awaiting_response_since = None
         with self._send_lock:
             if self._sock is not None:
                 try:
@@ -72,19 +76,22 @@ class NetworkClient:
                 return
             try:
                 self._sock.sendall(raw)
+                if opcode not in (Opcode.PING, Opcode.PONG) and self._awaiting_response_since is None:
+                    self._awaiting_response_since = time.monotonic()
             except OSError as exc:
                 self._running = False
+                self._awaiting_response_since = None
                 logging.warning(f"Chyba pri odesilani zpravy: {exc}")
                 self.incoming_queue.put(NetworkEvent(kind="DISCONNECTED", info="Ztrata spojeni se serverem"))
     
-    def _recieve_loop(self) -> None:
+    def _recieve_loop(self, sock: socket.socket) -> None:
         rx_buffer = bytearray()
         
-        while self._running and self._sock is not None:
+        while self._running and self._sock is sock:
             try:
-                chunk = self._sock.recv(4096)
+                chunk = sock.recv(4096)
                 if not chunk:
-                    if self._running:
+                    if self._running and self._sock is sock:
                         self._running = False
                         logging.warning("Server ukoncil spojeni (EOF)")
                         self.incoming_queue.put(NetworkEvent(kind="DISCONNECTED", info="Server ukoncil spojeni"))
@@ -93,7 +100,7 @@ class NetworkClient:
                 self._last_rx_time = time.monotonic()
                 rx_buffer.extend(chunk)
                 
-                while self._running:
+                while self._running and self._sock is sock:
                     status, msg = extract_message(rx_buffer)
                     if status == ExtractStatus.OK and msg is not None:
                         if msg.opcode == Opcode.PING:
@@ -101,6 +108,7 @@ class NetworkClient:
                         elif msg.opcode == Opcode.PONG:
                             self._waiting_for_pong = False
                         else:
+                            self._awaiting_response_since = None
                             self.incoming_queue.put(NetworkEvent("MESSAGE", msg))
                     elif status == ExtractStatus.INVALID_HEADER:
                         self._running = False
@@ -112,7 +120,14 @@ class NetworkClient:
                         break
                 
             except socket.timeout:
+                if not self._running or self._sock is not sock:
+                    break
                 now = time.monotonic()
+                if self._awaiting_response_since is not None and (now - self._awaiting_response_since) >= REQUEST_TIMEOUT:
+                    self._running = False
+                    logging.warning("Vyprsel cas cekani na odpoved ze serveru.")
+                    self.incoming_queue.put(NetworkEvent(kind="DISCONNECTED", info="Server neodpovedel na pozadavek"))
+                    break
                 if self._waiting_for_pong:
                     if (now - self._ping_sent_time) >= PONG_TIMEOUT:
                         self._running = False
@@ -125,7 +140,7 @@ class NetworkClient:
                     self._ping_sent_time = now
                 continue
             except OSError as exc:
-                if self._running:
+                if self._running and self._sock is sock:
                     self._running = False
                     logging.warning(f"Sitova chyba pri cteni: {exc}")
                     self.incoming_queue.put(NetworkEvent(kind="DISCONNECTED", info="Spojeni se serverem bylo ztraceno"))

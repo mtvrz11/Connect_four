@@ -45,7 +45,7 @@ class GameController final : public IServerHandler {
 
     static constexpr auto PING_INTERVAL = std::chrono::seconds(10);
     static constexpr auto PONG_TIMEOUT = std::chrono::seconds(5);
-    static constexpr auto RECONNECT_TIMEOUT = std::chrono::seconds(30);
+    static constexpr auto RECONNECT_TIMEOUT = std::chrono::seconds(60);
     static constexpr int MAX_NICK_LENGTH = 20;
 
 public:
