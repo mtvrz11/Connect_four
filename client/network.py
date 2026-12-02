@@ -13,7 +13,9 @@ REQUEST_TIMEOUT: float = 1.5
 
 @dataclass
 class NetworkEvent:
-    kind: str
+    """trida pro reprezentaci udalosti
+    """
+    kind: str # DISCONNECTED, MESSAGE, ERROR
     message: ParsedMessage | None = None
     info: str = ""
     
@@ -23,7 +25,7 @@ class NetworkClient:
         self._send_lock = threading.Lock()
         self._running = False
         self._recv_thread: threading.Thread | None = None
-        self._last_rx_time: float = 0.0
+        self._last_rx_time: float = 0.0 # posledni cas aktivity serveru - kvuli pocitani ping intervalu
         self._waiting_for_pong: bool = False
         self._ping_sent_time: float = 0.0
         self._awaiting_response_since: float | None = None
@@ -31,9 +33,20 @@ class NetworkClient:
         
     @property
     def is_connected(self) -> bool:
+        """
+        Returns:
+            bool: true, pokud je navazano spojeni se serverem
+        """
         return self._running and self._sock is not None
     
-    def connect(self, host:str, port: int, timeout: float = 0.5) -> None:
+    def connect(self, host:str, port: int, timeout: float = 5.0) -> None:
+        """pokusi se pripojit k zadane adrese a portu
+
+        Args:
+            host (str): cilova IPv4 adresa
+            port (int): cilovy port
+            timeout (float, optional): timeout pro jeden pokus o navazani spojeni. Defaults to 5.0.
+        """
         self.disconnect()
         
         logging.info(f"Pripojovani k serveru {host}:{port}")
@@ -41,7 +54,7 @@ class NetworkClient:
         sock.settimeout(timeout) # jen ochrana proti dlouhemu cekani pri zadani spatne adresy
         sock.connect((host, port))
         
-        sock.settimeout(1.0) # pro cteni mensi timeout...
+        sock.settimeout(0.5) # pro cteni mensi timeout...
         
         self._sock = sock
         self._last_rx_time = time.monotonic()
@@ -54,6 +67,8 @@ class NetworkClient:
         logging.info(f"Spojeni navazano ({host}:{port})")
         
     def disconnect(self):
+        """odpoji se od serveru
+        """
         was_running = self._running
         self._running = False
         self._waiting_for_pong = False
@@ -70,6 +85,12 @@ class NetworkClient:
             logging.info("Spojeni ukonceno.")
     
     def send_message(self, opcode: Opcode, body: str = "") -> None:
+        """odesle po siti zpravu serveru
+
+        Args:
+            opcode (Opcode): opcode zpravy
+            body (str, optional): telo zpravy. Defaults to "" - to se vyuzije treba pro zpravy s prazdnym telem.
+        """
         raw = build_message(opcode, body)
         with self._send_lock:
             if not self._running or self._sock is None:
@@ -85,12 +106,17 @@ class NetworkClient:
                 self.incoming_queue.put(NetworkEvent(kind="DISCONNECTED", info="Ztrata spojeni se serverem"))
     
     def _recieve_loop(self, sock: socket.socket) -> None:
+        """nasloucha na socketu, sestavuje zpravy z fragmentu a zpracovava je
+
+        Args:
+            sock (socket.socket): socket, na kterem ma poslouchat
+        """
         rx_buffer = bytearray()
         
         while self._running and self._sock is sock:
             try:
                 chunk = sock.recv(4096)
-                if not chunk:
+                if not chunk: # vypadek
                     if self._running and self._sock is sock:
                         self._running = False
                         logging.warning("Server ukoncil spojeni (EOF)")
@@ -103,22 +129,22 @@ class NetworkClient:
                 while self._running and self._sock is sock:
                     status, msg = extract_message(rx_buffer)
                     if status == ExtractStatus.OK and msg is not None:
-                        if msg.opcode == Opcode.PING:
+                        if msg.opcode == Opcode.PING: # ping se zpracuje hned pongem
                             self.send_message(Opcode.PONG)
-                        elif msg.opcode == Opcode.PONG:
+                        elif msg.opcode == Opcode.PONG: # pong take
                             self._waiting_for_pong = False
-                        else:
+                        else: # jinak byla prijata nejaka jina zprava a je predana do fronty ke zpracovani
                             self._awaiting_response_since = None
                             self.incoming_queue.put(NetworkEvent("MESSAGE", msg))
-                    elif status == ExtractStatus.INVALID_HEADER:
+                    elif status == ExtractStatus.INVALID_HEADER: # hlavicka nebyla validni
                         self._running = False
                         logging.error("Prijata zprava s nevalidni hlavickou ze serveru.")
                         self.incoming_queue.put(NetworkEvent(kind="ERROR", info="Server poslal nevalidni hlavicku protokolu."))
                         break
                     else:
-                        # need more data
+                        # need more data - zprava nebyla kompletni a ceka se na dalsi fragment
                         break
-                
+            # zpravne zpracovani chyb a informace uzivateli
             except socket.timeout:
                 if not self._running or self._sock is not sock:
                     break
