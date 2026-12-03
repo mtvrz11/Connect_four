@@ -57,11 +57,11 @@ void Socket::bind_and_listen(const std::string& ip, uint16_t port) {
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
 
-    if (::inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1)
+    if (::inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1) // prevod adresy do binarni podoby (32 bitu)
         throw std::invalid_argument("Neplatny format IPv4 adresa: " + ip);
-    if(::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0)
+    if(::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) // prideleni adresy socketu
         throw std::runtime_error("Selhal bind na " + ip + ":" + std::to_string(port) + " - " + std::strerror(errno));
-    if(::listen(fd, SOMAXCONN) < 0)
+    if(::listen(fd, SOMAXCONN) < 0) // prepnuti do pasivniho rezimu
         throw std::runtime_error("Selhal listen: " + std::string(std::strerror(errno)));
 }
 
@@ -97,7 +97,7 @@ std::optional<std::size_t> Socket::send_some(std::string_view data) {
 
     if (bytes_sent >= 0)
         return static_cast<std::size_t>(bytes_sent);
-    if (errno == EAGAIN || errno == EWOULDBLOCK)
+    if (errno == EAGAIN || errno == EWOULDBLOCK) // buffer je plny
         return 0;
     return std::nullopt;
 }

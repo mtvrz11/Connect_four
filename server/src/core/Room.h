@@ -8,16 +8,18 @@
 #include <string>
 #include <string_view>
 
+/// @brief vycet moznych stavu herni mistnosti
 enum class RoomState {
-    WAITING,
-    PLAYING,
-    PAUSED
+    WAITING, // prvni hrac ceka na pripojeni druheho
+    PLAYING, // v mistnosti se hraje
+    PAUSED // hra v mistnosti je pozastavena z duvodu vypadku spojeni
 };
 
+/// @brief struktura reprezentujici vysledek pokusu o znovupripojeni
 struct ReconnectResult {
-    std::optional<int> opponent_fd;
-    char player_disc;
-    std::string opponent_nick;
+    std::optional<int> opponent_fd; // FD soupere
+    char player_disc; // disk hrace (jak poznam spatny vysledek ???)
+    std::string opponent_nick; // prezdivka soupere
 };
 
 struct RoomPlayerSlot {

@@ -31,6 +31,7 @@ void Logger::log(Level level, std::string_view message) {
     else if (level == Level::ERROR)
         levelText = "ERROR";
 
+    // formatovani misto format, kvuli verzi c++17
     std::ostringstream line;
     line << "[" << currentTimestamp() << "] [" << levelText << "] " << message << std::endl;
     const std::string formatted = line.str();

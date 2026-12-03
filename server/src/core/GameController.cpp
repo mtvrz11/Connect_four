@@ -15,7 +15,7 @@ void GameController::send(int client_fd, protocol::Opcode op, std::string_view b
 }
 
 void GameController::send_error(PlayerSession& session, protocol::ErrorCode code) {
-    send(session.fd, protocol::Opcode::ERRR, protocol::error_to__str(code));
+    send(session.fd, protocol::Opcode::ERRR, protocol::error_to_str(code));
     session.invalid_msgs_count++;
 
     Logger::warn("Poslano ERRR pro FD = " + std::to_string(session.fd) +

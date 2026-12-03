@@ -28,7 +28,7 @@ class ConnectFourGUI:
     my_disc: str # symbol disku
     opponent_nick: str # prezdivka protihrace
     my_turn: bool # jsem na tahu?
-    game_paused: bool # hra je pozastavena (pri odpojeni sopere)
+    game_paused: bool # hra je pozastavena (pri vypadku)
     in_waiting_room: bool # cekam na zacatek hry v nove mistnosti
     
     _last_host: str # posledni pouzita adresa serveru (pro automaticke znovupripojeni)
@@ -192,7 +192,7 @@ class ConnectFourGUI:
         self._show_view(self.login_view)
     
     def _start_auto_reconnect(self, reason: str) -> None:
-        """_summary_
+        """zahaji pokusy o automaticke znovupripojeni k serveru po vypadku
 
         Args:
             reason (str): duvod, proc zacalo znovupripojovani (nebo jakeho typu byl vypadek)
@@ -207,7 +207,7 @@ class ConnectFourGUI:
         
         logging.info(f"Zahajuji automaticke znovupripojeni (ve hre = {self._was_in_game}): {reason}")
         self.status_var.set(f"{reason} Automaticke znovupripojeni...")
-        if self._was_in_game:
+        if self._was_in_game or self.in_waiting_room:
             self.game_view.set_reconnecting_mode()
         self.root.update_idletasks() # vykresleni zmeny stavu pred pokusem o pripojeni
             
@@ -222,14 +222,8 @@ class ConnectFourGUI:
         # pokud ubehl timeout pro auto. reconnect, tak odpojeni
         elapsed = time.monotonic() - self._reconnect_started
         if elapsed >= AUTO_RECONNECT_MAX_SECONDS:
-            # nedalo by se misto toho bloku zavolat _disconnect_to_login() a pak messagebox.showwarning() ???
+            self._disconnect_to_login()
             logging.error("Automaticke znovupripojeni selhalo po %.1f a", elapsed)
-            self._reconnecting = False
-            self._is_authenticated = False
-            self.in_waiting_room = False
-            self.game_paused = False
-            self._pending_move_col = None
-            self.my_disc = ""
             self.status_var.set("Obnova spojeni selhala (vyprsel limit)")
             self._show_view(self.login_view)
             messagebox.showwarning("Odpojeno", "Nepodarilo se automaticky obnovit spojeni se serverem. Muzete se o to pokusit manualne.")
@@ -261,7 +255,7 @@ class ConnectFourGUI:
         self.net.send_message(Opcode.RJOI, room_id)
         
     def _leave_waiting_room(self) -> None:
-        """odesle zadost o opusteni mistnosti, pokud je v souladu s relacnim diagramem
+        """odesle zadost o opusteni mistnosti, pokud je v souladu s stavovym diagramem
         """
         if self.in_waiting_room:
             self.net.send_message(Opcode.RLEA)
@@ -299,11 +293,8 @@ class ConnectFourGUI:
                     self.root.after(AUTO_RECONNECT_INTERVAL_MS, self._attemp_reconnect)
                 elif self._is_authenticated:
                     self._start_auto_reconnect(ev.info)
-                else: # uzivatel neprihlasen -> odpojeni a navrat na prihlasovaci obrazovku (nedalo by se zase volat _disconnect_to_login() a pak messagebox.showwarning() ???)
-                    self.in_waiting_room = False
-                    self.game_paused = False
-                    self.status_var.set(ev.info)
-                    self._show_view(self.login_view)
+                else: # uzivatel neprihlasen -> odpojeni a navrat na prihlasovaci obrazovku
+                    self._disconnect_to_login()
                     messagebox.showwarning("Odpojeno", f"{ev.info}")
             elif ev.kind == "MESSAGE" and ev.message is not None: # zpracovani prijate zpravy
                 handler = self._handlers.get(ev.message.opcode)
@@ -352,7 +343,7 @@ class ConnectFourGUI:
         Args:
             body (str): telo zpravy
         """
-        # parsovani seznamu mistnosti - vytvoreni paru room_id-nick
+        # parsovani seznamu mistnosti - vytvoreni paru room_id-zaplnenost
         rooms: list[tuple[str, str]] = []
         if body:
             parts = body.split(DELIMITER)
@@ -455,7 +446,7 @@ class ConnectFourGUI:
         """obsluha zpravy OSTA - informace o protihraci - ma vypadek, byl odpojen, podarilo se mu zotavit
 
         Args:
-            body (str): _description_
+            body (str): telo zpravy
         """
         self._waiting_for_gupd = False
         self._pending_move_col = None
@@ -484,7 +475,7 @@ class ConnectFourGUI:
         """
         if body == "NOTF": # mistnost nebyla nalezena - trvalo to moc dlouho (nebo vubec neexistovala)
             was_reconnecting = self._reconnecting
-            self._disconnect_to_login() # zmena - bude to fungovat ???
+            self._disconnect_to_login()
             if was_reconnecting:
                 self.status_var.set("Hru se nepodarilo obnovit (vyprsel limit)")
                 messagebox.showinfo("Obnova hry", "Rozehrana hra jiz vyprsela")

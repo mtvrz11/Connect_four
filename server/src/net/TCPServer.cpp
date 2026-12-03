@@ -31,10 +31,11 @@ void TCPServer::run() {
 
     while (signal_handler::g_running) {
         std::vector<pollfd> fds;
-        fds.reserve(1 + clients.size());
+        fds.reserve(1 + clients.size()); // +1 pro naslouchaci socket
 
-        fds.push_back(pollfd{listen_socket.get_fd(), POLLIN, 0});
+        fds.push_back(pollfd{listen_socket.get_fd(), POLLIN, 0}); // pridani naslouchaciho socketu
 
+        // pridani klientskych socketu
         for (const auto& [fd, conn] : clients) {
             short events = POLLIN;
             if (conn.has_pending_output()) {
@@ -43,6 +44,7 @@ void TCPServer::run() {
             fds.push_back(pollfd{fd, events, 0});
         }
 
+        // cekani na udalosti na nejakem ze socketu
         const int ready = ::poll(fds.data(), fds.size(), POLL_TIMEOUT_MS);
         if(ready < 0) {
             if (errno == EINTR) {
@@ -51,6 +53,7 @@ void TCPServer::run() {
             throw std::runtime_error("Chyba ve funkci poll(): " + std::string(std::strerror(errno)));
         }
 
+        // k naslouchacimu socketu se neco pripojilo -> obslouzeni zadosti o pripojeni noveho klienta
         if (fds[0].revents & POLLIN)
             accept_new_clients();
         
@@ -61,6 +64,7 @@ void TCPServer::run() {
             if (revents == 0)
                 continue; // nic se na tomto socketu nestalo
             
+            // socket nepatri platnemu klientovi -> preskakuji
             auto it = clients.find(fd);
             if (it == clients.end())
                 continue;
@@ -71,9 +75,11 @@ void TCPServer::run() {
                 continue;
             }
 
+            // prijata data od klienta
             if (revents & POLLIN)
                 handle_client_read(fd, it->second);
 
+            // odchozi buffer volny -> odeslani dat z ochozi fronty klientovi
             if ((revents & POLLOUT) && to_disconnect.count(fd) == 0)
                 handle_client_write(fd, it->second);
         }
@@ -85,7 +91,7 @@ void TCPServer::run() {
 
 void TCPServer::accept_new_clients() {
     while (true) {
-        auto new_socket = listen_socket.accept_client();
+        auto new_socket = listen_socket.accept_client(); // prirazeni noveho socketu klientovi
         if (!new_socket.has_value())
             break;
         
@@ -115,7 +121,7 @@ void TCPServer::handle_client_read(int client_fd, ClientConnection& conn) {
         if (status == ExtractStatus::OK)
             handler.on_message_recieved(client_fd, msg);
         else if (status == ExtractStatus::INVALID_HEADER) {
-            Logger::warn("KLient FD = " + std::to_string(client_fd) + " poslal nzpravu s nevalidni hlavickou -> bude odpojen");
+            Logger::warn("KLient FD = " + std::to_string(client_fd) + " poslal zpravu s nevalidni hlavickou -> bude odpojen");
             disconnect_client(client_fd);
             break;
         }

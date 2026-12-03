@@ -326,7 +326,7 @@ class GameView(tk.Frame):
             self._on_column_click(col)
             
     def _handle_mouse_move(self, event: tk.Event) -> None:
-        """zvyrazni radek v hraci plose, na ktery je najeto mysi
+        """zvyrazni sloupec v hraci plose, na ktery je najeto mysi
 
         Args:
             event (tk.Event): udalost pohybu mysi

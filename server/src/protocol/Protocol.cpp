@@ -14,6 +14,7 @@ namespace protocol {
             std::string_view text;
         };
 
+        /// @brief mapa opcode -> jeho textova podoba
         constexpr OpcodeEntry OPCODE_TABLE[] = {
             {Opcode::LGIN, "LGIN"},
             {Opcode::LRES, "LRES"},
@@ -52,7 +53,7 @@ namespace protocol {
         return "ERRR";
     }
 
-    std::string_view error_to__str(ErrorCode err) {
+    std::string_view error_to_str(ErrorCode err) {
         switch (err) {
             case ErrorCode::RULE: return "RULE";
             case ErrorCode::BNDS: return "BNDS";
