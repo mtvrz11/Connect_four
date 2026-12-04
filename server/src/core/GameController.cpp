@@ -21,6 +21,7 @@ void GameController::send_error(PlayerSession& session, protocol::ErrorCode code
     Logger::warn("Poslano ERRR pro FD = " + std::to_string(session.fd) +
                  "(" + std::to_string(session.invalid_msgs_count) + "/" + std::to_string(protocol::MAX_INVALID_MSGS) + ")");
 
+    // pri prekroceni limitu chybnych zprav odpojeni
     if (session.invalid_msgs_count >= protocol::MAX_INVALID_MSGS) {
         Logger::warn("Klient FD = " + std::to_string(session.fd) + " prekrocil limit chyb -> bude odpojen");
         if (server) {
@@ -37,6 +38,7 @@ void GameController::finish_game(Room& room, std::optional<char> winner_disc) {
         if (!fd_opt.has_value())
             continue;
         
+        // informace o konci hry pro hrace
         const int fd = *fd_opt;
         if (!winner_disc.has_value())
             send(fd, protocol::Opcode::GOVR, "DRAW");
@@ -45,6 +47,7 @@ void GameController::finish_game(Room& room, std::optional<char> winner_disc) {
         else
             send(fd, protocol::Opcode::GOVR, "LOSE");
 
+        // hrac do lobby
         auto s_it = sessions.find(fd);
         if (s_it != sessions.end()) {
             s_it->second.state = ClientState::LOBBY;
@@ -97,9 +100,11 @@ void GameController::on_message_recieved(int client_fd, const ParsedMessage& msg
     if (it == sessions.end())
         return;
 
+    // zaznam o aktivite kvuli posilani PING
     PlayerSession& session = it->second;
     session.last_activity = std::chrono::steady_clock::now();
 
+    // pokus o nalezeni obsluhy zpravy
     auto h_it = handlers.find(msg.opcode);
     if (h_it == handlers.end()) {
         Logger::warn("Neplatny opcode od FD = " + std::to_string(client_fd));
@@ -129,10 +134,12 @@ void GameController::on_client_disconnected(int client_fd) {
     
     Room& room = r_it->second;
 
+    // pokud mistnost obsahovala jen prvniho hrace, bude proste zrusena
     if (room.get_state() == RoomState::WAITING) {
         Logger::info("Po odpojeni hrace ZRUSENA MISTNOST ID = " + std::to_string(room.get_id()));
         rooms.erase(r_it);
     }
+    // pokud uz v ni byla rozehrana hra, bude hra pozastavena a protihrac notifikovan o vypadku
     else if (room.get_state() == RoomState::PLAYING || room.get_state() == RoomState::PAUSED) {
         auto opponent_fd = room.handle_player_disconnect(client_fd);
         if (opponent_fd.has_value()) {
@@ -148,6 +155,7 @@ void GameController::on_client_disconnected(int client_fd) {
 void GameController::on_tick() {
     const auto now = std::chrono::steady_clock::now();
 
+    // kontrola zivosti hracu pomoci PING PONG
     for (auto& [fd, session] : sessions) {
         if (session.waiting_for_pong) {
             if ((now - session.ping_sent_at) >= PONG_TIMEOUT) {
@@ -163,6 +171,7 @@ void GameController::on_tick() {
         }
     }
 
+    // nalezenni mistnosti, ve kterych uz neprobiha hra, presun jejich hracu do lobby a registrace ke zruseni
     std::vector<int> expired_rooms;
     for (auto& [rooom_id, room] : rooms) {
         if (room.is_reconnect_timed_out(RECONNECT_TIMEOUT)) {
@@ -183,6 +192,7 @@ void GameController::on_tick() {
         }
     }
 
+    // zruseni vsech pripane neaktivnich mistnosti
     for(int id : expired_rooms) {
         rooms.erase(id);
     }

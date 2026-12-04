@@ -38,6 +38,7 @@ void GameController::handle_login(PlayerSession& session, std::string_view body)
         return;
     }
 
+    // lambda funkce pro overeni validity prezdivky - maximalni delka, neni prazdna, neobsahuje jine nez povolene ascii znaky, neobsahuje carky
     auto is_valid_nick = [](std::string_view nick) -> bool {
         if (nick.empty() || nick.size() > MAX_NICK_LENGTH)
             return false;
@@ -54,7 +55,7 @@ void GameController::handle_login(PlayerSession& session, std::string_view body)
     }
 
     if (is_nick_in_use(body)) {
-        send(session.fd, protocol::Opcode::LRES, "TAKN");
+        send(session.fd, protocol::Opcode::LRES, "TAKN"); // prezdivka zabrana
         return;
     }
 
@@ -146,12 +147,14 @@ void GameController::handle_room_join(PlayerSession& session, std::string_view b
     const int p1_fd = *room.get_player_fd(0);
     const int p2_fd = *room.get_player_fd(1);
 
+    // prepnuti do aktivni hry
     sessions[p1_fd].state = ClientState::ACTIVE_GAME;
     sessions[p2_fd].state = ClientState::ACTIVE_GAME;
 
     const std::string p1_gstr = std::string("R,") + room.get_player_nick(1) + ",1";
     const std::string p2_gstr = std::string("B,") + room.get_player_nick(0) + ",0";
 
+    // notifikace o startu hry
     send(p1_fd, protocol::Opcode::GSTR, p1_gstr);
     send(p2_fd, protocol::Opcode::GSTR, p2_gstr);
 
@@ -160,7 +163,7 @@ void GameController::handle_room_join(PlayerSession& session, std::string_view b
 }
 
 void GameController::handle_room_leave(PlayerSession& session, std::string_view body) {
-    if (session.state != ClientState::WAITING_IN_ROOM || !session.room_id.has_value()) { // kdybych chtel povolit odchod z rozehrane hry, asi bych hru ukoncil jako kontumacni vyhru soupere... Podle diagramu se ale leave da volat jen z lobby, tak to tak asi necham...
+    if (session.state != ClientState::WAITING_IN_ROOM || !session.room_id.has_value()) { // mozno odeslat jen z nerozehrane hry
         send_error(session, protocol::ErrorCode::TURN);
         return;
     }
@@ -176,7 +179,7 @@ void GameController::handle_room_leave(PlayerSession& session, std::string_view 
     session.room_id = std::nullopt;
     session.state = ClientState::LOBBY;
     Logger::info("Hrac " + session.nick + " opustil mistnost ID = " + std::to_string(room_id));
-    send(session.fd, protocol::Opcode::RRES, "LEFT");
+    send(session.fd, protocol::Opcode::RRES, "LEFT"); // potvrzeni opusteni mistnosti
 }
 
 void GameController::handle_game_move(PlayerSession& session, std::string_view body) {
@@ -220,6 +223,7 @@ void GameController::handle_game_move(PlayerSession& session, std::string_view b
         }
     }
 
+    // kontrola, jestli hra neskoncila
     if (res == MoveResult::WIN)
         finish_game(room, room.current_turn_disc());
     else if (res == MoveResult::DRAW)
